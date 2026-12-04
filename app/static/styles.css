@@ -224,19 +224,20 @@ html, body {
 
 .pane-editor {
   flex: 1 1 46%;
-  min-width: 280px;
+  min-width: 220px;
 }
 
 .pane-pdf {
   flex: 1 1 42%;
-  min-width: 280px;
+  min-width: 220px;
 }
 
 .splitter {
-  width: 5px;
+  width: 6px;
   background: var(--border);
   cursor: col-resize;
   flex-shrink: 0;
+  touch-action: none;
   transition: background 0.15s;
 }
 

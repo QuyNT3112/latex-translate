@@ -125,7 +125,26 @@ function asciiSafeFilename(name, fallback = "file") {
   return cleaned || fallback;
 }
 
-async function downloadViaBlob(url, filename) {
+async function downloadViaBlob(url, filename, fileTypes = null) {
+  if (window.pywebview?.api?.save_from_url) {
+    try {
+      const res = await window.pywebview.api.save_from_url(url, filename, fileTypes);
+      if (res?.saved) {
+        toast(`Đã lưu file: ${res.path}`, "success");
+        return;
+      }
+      if (res?.cancelled) {
+        return;
+      }
+      if (res?.error) {
+        throw new Error(res.error);
+      }
+    } catch (err) {
+      toast(`Lỗi lưu file: ${err.message}`, "error");
+      return;
+    }
+  }
+
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -342,7 +361,12 @@ function renderDashboardTable() {
       aPdf.className = "icon-btn";
       aPdf.textContent = "PDF";
       aPdf.title = "Tải file PDF";
-      aPdf.onclick = () => downloadViaBlob(`/api/projects/${p.id}/pdf?download=true`, `${asciiSafeFilename(p.name, "document")}.pdf`);
+      aPdf.onclick = () =>
+        downloadViaBlob(
+          `/api/projects/${p.id}/pdf?download=true`,
+          `${asciiSafeFilename(p.name, "document")}.pdf`,
+          ["PDF files (*.pdf)", "All files (*.*)"]
+        );
       actWrap.appendChild(aPdf);
     }
 
@@ -350,7 +374,12 @@ function renderDashboardTable() {
     aZip.className = "icon-btn";
     aZip.textContent = "ZIP";
     aZip.title = "Tải toàn bộ dự án (.zip)";
-    aZip.onclick = () => downloadViaBlob(`/api/projects/${p.id}/export`, `${asciiSafeFilename(p.name, "project")}.zip`);
+    aZip.onclick = () =>
+      downloadViaBlob(
+        `/api/projects/${p.id}/export`,
+        `${asciiSafeFilename(p.name, "project")}.zip`,
+        ["ZIP archives (*.zip)", "All files (*.*)"]
+      );
     actWrap.appendChild(aZip);
 
     const btnRename = document.createElement("button");
@@ -775,37 +804,63 @@ async function deleteFile(fileMeta) {
 }
 
 function setupSplitters() {
-  function attachSplitter(splitterId, leftEl, isRight = false) {
+  const workspace = document.getElementById("workspace");
+  const paneFiles = document.getElementById("paneFiles");
+  const panePdf = document.getElementById("panePdf");
+  const pdfFrame = document.getElementById("pdfFrame");
+
+  function attachSplitter(splitterId, isRight = false) {
     const splitter = document.getElementById(splitterId);
     let dragging = false;
-    splitter.addEventListener("mousedown", () => {
+
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      splitter.classList.remove("active");
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      if (pdfFrame) pdfFrame.style.pointerEvents = "";
+      if (e?.pointerId !== undefined && splitter.hasPointerCapture?.(e.pointerId)) {
+        splitter.releasePointerCapture(e.pointerId);
+      }
+      if (state.aceEditor) state.aceEditor.resize();
+    };
+
+    splitter.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
       dragging = true;
       splitter.classList.add("active");
       document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      if (pdfFrame) pdfFrame.style.pointerEvents = "none";
+      splitter.setPointerCapture?.(e.pointerId);
     });
-    window.addEventListener("mousemove", (e) => {
+
+    splitter.addEventListener("pointermove", (e) => {
       if (!dragging) return;
+      const rect = workspace.getBoundingClientRect();
       if (!isRight) {
-        const w = Math.max(180, Math.min(440, e.clientX));
-        leftEl.style.width = `${w}px`;
+        const maxLeft = Math.max(200, rect.width - 520);
+        const w = Math.max(180, Math.min(maxLeft, e.clientX - rect.left));
+        paneFiles.style.flex = `0 0 ${w}px`;
+        paneFiles.style.width = `${w}px`;
       } else {
-        const total = document.getElementById("workspace").clientWidth;
-        const filesW = document.getElementById("paneFiles").offsetWidth;
-        const rightW = Math.max(260, Math.min(total - filesW - 260, total - e.clientX));
-        document.getElementById("panePdf").style.flex = `0 0 ${rightW}px`;
+        const filesW = paneFiles.getBoundingClientRect().width;
+        const maxRight = Math.max(220, rect.width - filesW - 230);
+        const rightW = Math.max(220, Math.min(maxRight, rect.right - e.clientX));
+        panePdf.style.flex = `0 0 ${rightW}px`;
+        panePdf.style.width = `${rightW}px`;
       }
       if (state.aceEditor) state.aceEditor.resize();
     });
-    window.addEventListener("mouseup", () => {
-      if (dragging) {
-        dragging = false;
-        splitter.classList.remove("active");
-        document.body.style.cursor = "";
-      }
-    });
+
+    splitter.addEventListener("pointerup", endDrag);
+    splitter.addEventListener("pointercancel", endDrag);
+    window.addEventListener("blur", endDrag);
   }
-  attachSplitter("splitterLeft", document.getElementById("paneFiles"), false);
-  attachSplitter("splitterRight", document.getElementById("paneEditor"), true);
+
+  attachSplitter("splitterLeft", false);
+  attachSplitter("splitterRight", true);
 }
 
 function bindEvents() {
@@ -861,7 +916,8 @@ function bindEvents() {
     if (!state.currentProject) return;
     downloadViaBlob(
       `/api/projects/${state.currentProject.id}/export`,
-      `${asciiSafeFilename(state.currentProject.name, "project")}.zip`
+      `${asciiSafeFilename(state.currentProject.name, "project")}.zip`,
+      ["ZIP archives (*.zip)", "All files (*.*)"]
     );
   });
 
@@ -870,7 +926,8 @@ function bindEvents() {
     if (!state.currentProject || els.btnDownloadPdf.classList.contains("disabled")) return;
     downloadViaBlob(
       `/api/projects/${state.currentProject.id}/pdf?download=true`,
-      `${asciiSafeFilename(state.currentProject.name, "document")}.pdf`
+      `${asciiSafeFilename(state.currentProject.name, "document")}.pdf`,
+      ["PDF files (*.pdf)", "All files (*.*)"]
     );
   });
 
