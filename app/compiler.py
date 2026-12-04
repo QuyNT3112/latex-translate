@@ -319,12 +319,17 @@ def compile_project(
 
     try:
         if compiler == "tectonic":
-            # Offline-first (-C) avoids network latency; fast_mode uses single-pass (-r 0) with kept intermediates
-            base_flags = ["--color", "never", "--keep-intermediates", "--keep-logs", "-p"]
-            if fast_mode:
-                base_flags = ["-r", "0", *base_flags]
+            # Offline-first (-C) avoids network latency; fast_mode uses single-pass (-r 0) when aux/toc already exist
+            aux_path = main_path.with_suffix(".aux")
+            toc_path = main_path.with_suffix(".toc")
+            toc_before = toc_path.read_bytes() if toc_path.is_file() else b""
+            needs_full_passes = (not fast_mode) or (not aux_path.is_file())
 
-            cmd_cached = [exe, "-C", *base_flags, main_name]
+            base_flags = ["--color", "never", "--keep-intermediates", "--keep-logs", "-p"]
+            run_flags = [*base_flags] if needs_full_passes else ["-r", "0", *base_flags]
+            used_continue_on_errors = False
+
+            cmd_cached = [exe, "-C", *run_flags, main_name]
             returncode, out = _run_subprocess(cmd_cached, main_dir, timeout_seconds)
             logs.append(out)
 
@@ -337,17 +342,28 @@ def compile_project(
                 or "failed to open" in out_lower
             ):
                 logs.append("\n[PyOverleaf] Gói mới chưa có trong cache, đang tải tự động...\n")
-                cmd_online = [exe, *base_flags, main_name]
+                cmd_online = [exe, *run_flags, main_name]
                 returncode, out2 = _run_subprocess(cmd_online, main_dir, timeout_seconds)
                 logs.append(out2)
                 out_lower = out2.lower()
 
             # Overleaf compatibility: retry with -Z continue-on-errors on recoverable option clashes
             if returncode != 0 and "option clash" in out_lower:
+                used_continue_on_errors = True
                 logs.append("\n[PyOverleaf] Phát hiện Option clash tương thích Overleaf, đang biên dịch tiếp với chế độ nonstop...\n")
-                cmd_cont = [exe, "-Z", "continue-on-errors", *base_flags, main_name]
+                cmd_cont = [exe, "-Z", "continue-on-errors", *run_flags, main_name]
                 returncode, out3 = _run_subprocess(cmd_cont, main_dir, timeout_seconds)
                 logs.append(out3)
+
+            # If Fast Mode (-r 0) ran and .toc changed (e.g. sections added/updated), do one quick follow-up pass so TOC & links are up to date
+            if returncode == 0 and not needs_full_passes:
+                toc_after = toc_path.read_bytes() if toc_path.is_file() else b""
+                if toc_after and toc_after != toc_before:
+                    extra_flags = ["-Z", "continue-on-errors", *base_flags] if used_continue_on_errors else [*base_flags]
+                    cmd_sync = [exe, "-C", "-r", "0", *extra_flags, main_name]
+                    returncode, out4 = _run_subprocess(cmd_sync, main_dir, timeout_seconds)
+                    if out4:
+                        logs.append(out4)
         else:
             cmd = [exe, "-interaction=nonstopmode", "-halt-on-error", "-file-line-error", main_name]
             runs = 1 if fast_mode else 2
