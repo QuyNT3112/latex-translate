@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = (
+    Path(sys.executable).resolve().parent
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent.parent
+)
 DEFAULT_DB_PATH = BASE_DIR / "pyoverleaf.db"
 DATABASE_URL = os.environ.get("PYOVERLEAF_DB_URL", f"sqlite:///{DEFAULT_DB_PATH.as_posix()}")
 

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,8 +14,18 @@ from pathlib import Path
 from app.models import Project
 from app.schemas import CompileIssue
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = (
+    Path(sys.executable).resolve().parent
+    if getattr(sys, "frozen", False)
+    else Path(__file__).resolve().parent.parent
+)
+BUNDLE_DIR = (
+    Path(sys._MEIPASS)
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")
+    else Path(__file__).resolve().parent.parent
+)
 LOCAL_BIN_DIR = BASE_DIR / "bin"
+BUNDLED_BIN_DIR = BUNDLE_DIR / "bin"
 BUILD_CACHE_DIR = BASE_DIR / "build_cache"
 
 SUPPORTED_COMPILERS = ("tectonic", "pdflatex", "xelatex", "lualatex")
@@ -36,10 +47,11 @@ def resolve_compiler_executable(compiler: str) -> str | None:
         return None
 
     exe_names = [f"{compiler}.exe", compiler] if os.name == "nt" else [compiler]
-    for name in exe_names:
-        candidate = LOCAL_BIN_DIR / name
-        if candidate.is_file():
-            return str(candidate)
+    for bin_dir in (LOCAL_BIN_DIR, BUNDLED_BIN_DIR):
+        for name in exe_names:
+            candidate = bin_dir / name
+            if candidate.is_file():
+                return str(candidate)
 
     return shutil.which(compiler)
 
@@ -254,8 +266,13 @@ def compile_project(
             returncode, out = _run_subprocess(cmd_cached, main_dir, timeout_seconds)
             logs.append(out)
 
-            # If a brand-new package isn't in the local cache yet, fall back to online fetch once
-            if returncode != 0 and ("not found in the cache" in out.lower() or "only-cached" in out.lower() or "could not open" in out.lower()):
+            # If a brand-new package or format isn't in the local cache yet, fall back to online fetch once
+            if returncode != 0 and (
+                "not found in the cache" in out.lower()
+                or "only-cached" in out.lower()
+                or "could not open" in out.lower()
+                or "failed to open" in out.lower()
+            ):
                 logs.append("\n[PyOverleaf] Gói mới chưa có trong cache, đang tải tự động...\n")
                 cmd_online = [exe, *base_flags, main_name]
                 returncode, out2 = _run_subprocess(cmd_online, main_dir, timeout_seconds)

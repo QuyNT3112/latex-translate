@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import mimetypes
+import sys
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,7 +32,11 @@ from app.schemas import (
 )
 from app.templates import get_template_files
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = (
+    Path(sys._MEIPASS) / "app" / "static"
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS")
+    else Path(__file__).resolve().parent / "static"
+)
 
 TEXT_EXTENSIONS = {
     ".tex",
