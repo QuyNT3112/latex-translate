@@ -108,7 +108,7 @@
       </div>
 
       <div id="dropZone" class="drop-hint">
-        Kéo thả ảnh (.png, .jpg...) vào đây để tải lên
+        Kéo thả file (.tex, .bib, .png, .jpg...) vào đây để tải lên
       </div>
 
       <div id="fileTree" class="file-tree"></div>
@@ -228,9 +228,10 @@
     <div class="modal-card">
       <h3>Import dự án LaTeX từ file .ZIP</h3>
       <form id="formImportZip">
-        <label>Chọn file .zip (có thể chứa file .tex, .bib và thư mục ảnh)
-          <input type="file" id="importZipFile" accept=".zip,application/zip" required />
-        </label>
+        <div id="importZipDropArea" class="zip-drop-banner" style="cursor:pointer; margin: 4px 0 10px; padding: 18px 14px;">
+          <div id="importZipDropLabel">Kéo &amp; thả file <strong>.zip</strong> vào đây hoặc bấm để chọn file</div>
+          <input type="file" id="importZipFile" accept=".zip,application/zip" hidden />
+        </div>
         <label>Tên dự án (để trống sẽ lấy theo tên file .zip)
           <input type="text" id="importZipName" placeholder="VD: Báo cáo đồ án" />
         </label>

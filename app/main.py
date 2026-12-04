@@ -710,12 +710,38 @@ def get_project_pdf(project_id: int, download: bool = False, db: Session = Depen
 
     disposition = "attachment" if download else "inline"
     ascii_name = _ascii_safe_filename(project.name, "document")
-    utf8_name = quote(f"{project.name}.pdf")
     return Response(
         content=project.last_pdf,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f"{disposition}; filename=\"{ascii_name}.pdf\"; filename*=UTF-8''{utf8_name}",
+            "Content-Disposition": f'{disposition}; filename="{ascii_name}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/api/projects/{project_id}/files/{file_id}/download")
+def download_project_file(project_id: int, file_id: int, db: Session = Depends(get_db)):
+    pf = db.scalar(
+        select(ProjectFile).where(
+            ProjectFile.id == file_id,
+            ProjectFile.project_id == project_id,
+        )
+    )
+    if not pf:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    raw_name = Path(pf.path).name
+    stem = _ascii_safe_filename(Path(raw_name).stem, "file")
+    suffix = Path(raw_name).suffix
+    safe_filename = f"{stem}{suffix}"
+    content = (pf.content_blob or b"") if pf.is_binary else (pf.content_text or "").encode("utf-8")
+    media_type = pf.mime_type or mimetypes.guess_type(raw_name)[0] or "application/octet-stream"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_filename}"',
             "Cache-Control": "no-store",
         },
     )
@@ -736,9 +762,8 @@ def export_project_zip(project_id: int, db: Session = Depends(get_db)):
             zf.writestr(pdf_name, project.last_pdf)
     buf.seek(0)
     ascii_name = _ascii_safe_filename(project.name, "project")
-    utf8_name = quote(f"{project.name}.zip")
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename=\"{ascii_name}.zip\"; filename*=UTF-8''{utf8_name}"},
+        headers={"Content-Disposition": f'attachment; filename="{ascii_name}.zip"'},
     )

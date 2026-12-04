@@ -114,6 +114,35 @@ async function api(url, options = {}) {
   return res.json();
 }
 
+function asciiSafeFilename(name, fallback = "file") {
+  const cleaned = (name || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return cleaned || fallback;
+}
+
+async function downloadViaBlob(url, filename) {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+  } catch (err) {
+    toast(`Lỗi tải xuống: ${err.message}`, "error");
+  }
+}
+
 function initEditor() {
   if (window.ace) {
     const editor = window.ace.edit(els.aceContainer);
@@ -309,19 +338,19 @@ function renderDashboardTable() {
     actWrap.appendChild(btnOpen);
 
     if (p.has_pdf) {
-      const aPdf = document.createElement("a");
+      const aPdf = document.createElement("button");
       aPdf.className = "icon-btn";
-      aPdf.style.textDecoration = "none";
       aPdf.textContent = "PDF";
-      aPdf.href = `/api/projects/${p.id}/pdf?download=true`;
+      aPdf.title = "Tải file PDF";
+      aPdf.onclick = () => downloadViaBlob(`/api/projects/${p.id}/pdf?download=true`, `${asciiSafeFilename(p.name, "document")}.pdf`);
       actWrap.appendChild(aPdf);
     }
 
-    const aZip = document.createElement("a");
+    const aZip = document.createElement("button");
     aZip.className = "icon-btn";
-    aZip.style.textDecoration = "none";
     aZip.textContent = "ZIP";
-    aZip.href = `/api/projects/${p.id}/export`;
+    aZip.title = "Tải toàn bộ dự án (.zip)";
+    aZip.onclick = () => downloadViaBlob(`/api/projects/${p.id}/export`, `${asciiSafeFilename(p.name, "project")}.zip`);
     actWrap.appendChild(aZip);
 
     const btnRename = document.createElement("button");
@@ -488,6 +517,16 @@ function renderFileTree() {
         actions.appendChild(insertBtn);
       }
 
+      const dlBtn = document.createElement("button");
+      dlBtn.className = "mini-btn";
+      dlBtn.title = "Tải file này về máy";
+      dlBtn.textContent = "↓";
+      dlBtn.onclick = (e) => {
+        e.stopPropagation();
+        const baseName = f.path.split("/").pop() || "file";
+        downloadViaBlob(`/api/projects/${proj.id}/files/${f.id}/download`, baseName);
+      };
+
       const renameBtn = document.createElement("button");
       renameBtn.className = "mini-btn";
       renameBtn.title = "Đổi tên";
@@ -506,6 +545,7 @@ function renderFileTree() {
         deleteFile(f);
       };
 
+      actions.appendChild(dlBtn);
       actions.appendChild(renameBtn);
       actions.appendChild(delBtn);
       row.appendChild(actions);
@@ -816,45 +856,121 @@ function bindEvents() {
     }
   });
 
-  // Upload button & drag-drop
+  els.btnExportZip.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (!state.currentProject) return;
+    downloadViaBlob(
+      `/api/projects/${state.currentProject.id}/export`,
+      `${asciiSafeFilename(state.currentProject.name, "project")}.zip`
+    );
+  });
+
+  els.btnDownloadPdf.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (!state.currentProject || els.btnDownloadPdf.classList.contains("disabled")) return;
+    downloadViaBlob(
+      `/api/projects/${state.currentProject.id}/pdf?download=true`,
+      `${asciiSafeFilename(state.currentProject.name, "document")}.pdf`
+    );
+  });
+
+  // Upload button & drag-drop (both dropZone and entire left file pane)
   els.btnUploadTrigger.addEventListener("click", () => els.fileUploadInput.click());
   els.fileUploadInput.addEventListener("change", (e) => {
     uploadFiles(e.target.files);
     e.target.value = "";
   });
 
-  ["dragenter", "dragover"].forEach((ev) => {
-    els.dropZone.addEventListener(ev, (e) => {
-      e.preventDefault();
-      els.dropZone.classList.add("dragover");
+  const paneFiles = document.getElementById("paneFiles");
+  [els.dropZone, paneFiles].forEach((zone) => {
+    ["dragenter", "dragover"].forEach((ev) => {
+      zone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        els.dropZone.classList.add("dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((ev) => {
+      zone.addEventListener(ev, (e) => {
+        e.preventDefault();
+        els.dropZone.classList.remove("dragover");
+      });
     });
   });
-  ["dragleave", "drop"].forEach((ev) => {
-    els.dropZone.addEventListener(ev, (e) => {
-      e.preventDefault();
-      els.dropZone.classList.remove("dragover");
-    });
+  paneFiles.addEventListener("drop", (e) => {
+    e.preventDefault();
+    if (e.dataTransfer?.files?.length) {
+      uploadFiles(e.dataTransfer.files);
+    }
   });
-  els.dropZone.addEventListener("drop", (e) => uploadFiles(e.dataTransfer.files));
 
   // Dashboard & Navigation
   els.brandHomeBtn.addEventListener("click", showDashboard);
   els.btnBackDashboard.addEventListener("click", showDashboard);
   els.projectSearchInput.addEventListener("input", renderDashboardTable);
   els.btnDashNewProject.addEventListener("click", () => els.modalNewProject.classList.remove("hidden"));
-  els.btnDashImportZip.addEventListener("click", () => els.modalImportZip.classList.remove("hidden"));
-  els.btnImportZipTop.addEventListener("click", () => els.modalImportZip.classList.remove("hidden"));
+
+  let droppedZipFile = null;
+  const importZipDropArea = document.getElementById("importZipDropArea");
+  const importZipDropLabel = document.getElementById("importZipDropLabel");
+  const importZipFileInput = document.getElementById("importZipFile");
+  const resetImportModal = () => {
+    droppedZipFile = null;
+    els.formImportZip.reset();
+    importZipDropLabel.innerHTML = 'Kéo &amp; thả file <strong>.zip</strong> vào đây hoặc bấm để chọn file';
+  };
+  const setSelectedZipFile = (file) => {
+    if (!file) return;
+    droppedZipFile = file;
+    importZipDropLabel.innerHTML = `Đã chọn: <strong>${file.name}</strong>`;
+    const nameInput = document.getElementById("importZipName");
+    if (!nameInput.value.trim()) {
+      nameInput.value = file.name.replace(/\.zip$/i, "");
+    }
+  };
+
+  els.btnDashImportZip.addEventListener("click", () => {
+    resetImportModal();
+    els.modalImportZip.classList.remove("hidden");
+  });
+  els.btnImportZipTop.addEventListener("click", () => {
+    resetImportModal();
+    els.modalImportZip.classList.remove("hidden");
+  });
   els.btnCancelImportZip.addEventListener("click", () => els.modalImportZip.classList.add("hidden"));
+
+  importZipDropArea.addEventListener("click", () => importZipFileInput.click());
+  importZipFileInput.addEventListener("change", (e) => {
+    if (e.target.files?.[0]) setSelectedZipFile(e.target.files[0]);
+  });
+  ["dragenter", "dragover"].forEach((ev) => {
+    importZipDropArea.addEventListener(ev, (e) => {
+      e.preventDefault();
+      importZipDropArea.classList.add("dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach((ev) => {
+    importZipDropArea.addEventListener(ev, (e) => {
+      e.preventDefault();
+      importZipDropArea.classList.remove("dragover");
+    });
+  });
+  importZipDropArea.addEventListener("drop", (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) setSelectedZipFile(file);
+  });
 
   els.formImportZip.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const fileInput = document.getElementById("importZipFile");
     const nameInput = document.getElementById("importZipName");
-    if (!fileInput.files || fileInput.files.length === 0) return;
+    const targetFile = droppedZipFile || importZipFileInput.files?.[0];
+    if (!targetFile) {
+      toast("Vui lòng chọn hoặc kéo thả file .zip trước", "error");
+      return;
+    }
     try {
       els.modalImportZip.classList.add("hidden");
-      await importZipArchive(fileInput.files[0], nameInput.value.trim());
-      els.formImportZip.reset();
+      await importZipArchive(targetFile, nameInput.value.trim());
+      resetImportModal();
     } catch (err) {
       toast(`Lỗi import ZIP: ${err.message}`, "error");
     }
