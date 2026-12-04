@@ -5,7 +5,7 @@ a = Analysis(
     ['launcher.py'],
     pathex=[],
     binaries=[('bin/tectonic.exe', 'bin')],
-    datas=[('app/static', 'app/static')],
+    datas=[('app/static', 'app/static'), ('assets/fonts', 'assets/fonts')],
     hiddenimports=['uvicorn.logging', 'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.lifespan.on'],
     hookspath=[],
     hooksconfig={},

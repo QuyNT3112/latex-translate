@@ -26,9 +26,42 @@ BUNDLE_DIR = (
 )
 LOCAL_BIN_DIR = BASE_DIR / "bin"
 BUNDLED_BIN_DIR = BUNDLE_DIR / "bin"
+BUNDLED_FONTS_DIR = BUNDLE_DIR / "assets" / "fonts"
 BUILD_CACHE_DIR = BASE_DIR / "build_cache"
 
 SUPPORTED_COMPILERS = ("tectonic", "pdflatex", "xelatex", "lualatex")
+_FONTS_INITIALIZED = False
+
+
+def _ensure_bundled_fonts_installed() -> None:
+    """Register bundled Overleaf fonts (e.g. DejaVu Sans Mono) in Windows user fonts once."""
+    global _FONTS_INITIALIZED
+    if _FONTS_INITIALIZED or os.name != "nt" or not BUNDLED_FONTS_DIR.is_dir():
+        _FONTS_INITIALIZED = True
+        return
+    _FONTS_INITIALIZED = True
+
+    try:
+        import ctypes
+        import winreg
+
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if not local_app_data:
+            return
+        user_fonts_dir = Path(local_app_data) / "Microsoft" / "Windows" / "Fonts"
+        user_fonts_dir.mkdir(parents=True, exist_ok=True)
+        gdi32 = ctypes.windll.gdi32
+        reg_path = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"
+
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_path) as key:
+            for font_file in BUNDLED_FONTS_DIR.glob("*.ttf"):
+                dest = user_fonts_dir / font_file.name
+                if not dest.is_file():
+                    shutil.copy2(font_file, dest)
+                    winreg.SetValueEx(key, f"{font_file.stem} (TrueType)", 0, winreg.REG_SZ, str(dest))
+                    gdi32.AddFontResourceW(str(dest))
+    except Exception:
+        pass
 
 
 @dataclass
@@ -234,6 +267,7 @@ def compile_project(
     fast_mode: bool = True,
 ) -> CompileResult:
     """Incrementally sync project files and compile to PDF as fast as possible."""
+    _ensure_bundled_fonts_installed()
     start = time.perf_counter()
     compiler = project.compiler or "tectonic"
     exe = resolve_compiler_executable(compiler)
@@ -306,6 +340,14 @@ def compile_project(
                 cmd_online = [exe, *base_flags, main_name]
                 returncode, out2 = _run_subprocess(cmd_online, main_dir, timeout_seconds)
                 logs.append(out2)
+                out_lower = out2.lower()
+
+            # Overleaf compatibility: retry with -Z continue-on-errors on recoverable option clashes
+            if returncode != 0 and "option clash" in out_lower:
+                logs.append("\n[PyOverleaf] Phát hiện Option clash tương thích Overleaf, đang biên dịch tiếp với chế độ nonstop...\n")
+                cmd_cont = [exe, "-Z", "continue-on-errors", *base_flags, main_name]
+                returncode, out3 = _run_subprocess(cmd_cont, main_dir, timeout_seconds)
+                logs.append(out3)
         else:
             cmd = [exe, "-interaction=nonstopmode", "-halt-on-error", "-file-line-error", main_name]
             runs = 1 if fast_mode else 2
