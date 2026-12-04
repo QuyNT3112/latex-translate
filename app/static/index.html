@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PyOverleaf — LaTeX Editor &amp; PDF Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <!-- Ace Editor for LaTeX syntax highlighting -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.36.2/ace.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.36.2/mode-latex.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.36.2/theme-chrome.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ace/1.36.2/theme-tomorrow_night.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand" id="brandHomeBtn" title="Về màn hình quản lý dự án" style="cursor:pointer;">
+        <span class="brand-icon">TeX</span>
+        <span class="brand-name">PyOverleaf</span>
+      </div>
+      <button id="btnBackDashboard" class="btn btn-ghost hidden" title="Quay về danh sách dự án">← Tất cả dự án</button>
+      <div class="project-picker" id="editorProjectPicker">
+        <select id="projectSelect" title="Chọn dự án"></select>
+        <button id="btnNewProject" class="btn btn-ghost" title="Tạo dự án mới">+ Dự án mới</button>
+        <button id="btnImportZipTop" class="btn btn-ghost" title="Import dự án từ file .zip">Import ZIP</button>
+        <button id="btnDeleteProject" class="btn btn-ghost btn-danger-hover" title="Xóa dự án hiện tại">Xóa</button>
+      </div>
+    </div>
+
+    <div class="topbar-center" id="editorTopbarCenter">
+      <label class="inline-label" title="Trình biên dịch LaTeX">
+        <span>Compiler:</span>
+        <select id="compilerSelect"></select>
+      </label>
+      <label class="inline-toggle" title="Biên dịch nhanh 1-pass (~0.4s) bằng cache cục bộ">
+        <input type="checkbox" id="fastModeToggle" checked />
+        <span>Fast Mode</span>
+      </label>
+      <label class="inline-toggle" title="Tự động biên dịch khi ngừng gõ (giống Overleaf)">
+        <input type="checkbox" id="autoCompileToggle" />
+        <span>Auto</span>
+      </label>
+      <span id="saveStatus" class="save-badge saved">Đã lưu DB</span>
+    </div>
+
+    <div class="topbar-right" id="editorTopbarRight">
+      <button id="btnThemeToggle" class="btn btn-ghost" title="Đổi giao diện Sáng / Tối">Giao diện</button>
+      <a id="btnExportZip" class="btn btn-ghost" href="#" title="Tải toàn bộ dự án (.zip)">Export ZIP</a>
+      <a id="btnDownloadPdf" class="btn btn-ghost disabled" href="#" title="Tải file PDF">Tải PDF</a>
+      <button id="btnCompile" class="btn btn-compile" title="Biên dịch ra PDF (Ctrl+S hoặc Ctrl+Enter)">
+        <span class="spinner hidden" id="compileSpinner"></span>
+        <span id="compileBtnText">Recompile</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Dashboard View: Multi-project Manager -->
+  <section id="dashboardView" class="dashboard-view">
+    <div class="dashboard-container">
+      <div class="dashboard-hero">
+        <div>
+          <h1>Quản lý dự án LaTeX</h1>
+          <p>Tất cả mã nguồn <code>.tex</code>, hình ảnh và bản PDF được lưu trữ trong database SQLite.</p>
+        </div>
+        <div class="dashboard-actions">
+          <button id="btnDashImportZip" class="btn btn-ghost-dark">📦 Import file .ZIP</button>
+          <button id="btnDashNewProject" class="btn btn-compile">+ Tạo dự án mới</button>
+        </div>
+      </div>
+
+      <div id="zipDropBanner" class="zip-drop-banner">
+        Kéo &amp; thả file <strong>.zip</strong> dự án LaTeX (kèm thư mục ảnh) vào đây để import nhanh
+      </div>
+
+      <div class="dashboard-toolbar">
+        <input type="search" id="projectSearchInput" class="search-input" placeholder="Tìm kiếm dự án theo tên hoặc mô tả..." />
+        <span id="projectCountLabel" class="muted-text">0 dự án</span>
+      </div>
+
+      <div class="projects-table-wrap">
+        <table class="projects-table">
+          <thead>
+            <tr>
+              <th>Tên dự án</th>
+              <th>File chính / Compiler</th>
+              <th>Số tệp</th>
+              <th>Trạng thái</th>
+              <th>Cập nhật</th>
+              <th style="text-align:right;">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="projectsTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <main class="workspace hidden" id="workspace">
+    <!-- Left Sidebar: File Tree & Upload -->
+    <aside class="pane pane-files" id="paneFiles">
+      <div class="pane-header">
+        <span>Tệp dự án</span>
+        <div class="pane-actions">
+          <button id="btnNewFile" class="icon-btn" title="Tạo file mới (.tex, .bib...)">+ File</button>
+          <button id="btnUploadTrigger" class="icon-btn icon-btn-accent" title="Tải ảnh hoặc file lên">+ Tải ảnh/file</button>
+          <input type="file" id="fileUploadInput" multiple accept=".png,.jpg,.jpeg,.gif,.webp,.svg,.eps,.pdf,.tex,.bib,.cls,.sty,.txt" hidden />
+        </div>
+      </div>
+
+      <div id="dropZone" class="drop-hint">
+        Kéo thả ảnh (.png, .jpg...) vào đây để tải lên
+      </div>
+
+      <div id="fileTree" class="file-tree"></div>
+    </aside>
+
+    <div class="splitter" id="splitterLeft" title="Kéo để thay đổi kích thước"></div>
+
+    <!-- Center Pane: Editor / Image Preview + Logs -->
+    <section class="pane pane-editor" id="paneEditor">
+      <div class="pane-header">
+        <div class="active-file-info">
+          <span id="activeFileName">main.tex</span>
+          <span id="mainBadge" class="main-badge hidden">Main</span>
+        </div>
+        <div class="pane-actions">
+          <button id="btnSetMain" class="icon-btn hidden" title="Đặt làm file chính để biên dịch">Đặt làm Main</button>
+          <button id="btnInsertFigure" class="icon-btn hidden" title="Chèn code hiển thị ảnh vào file đang mở">Chèn ảnh vào LaTeX</button>
+          <button id="btnToggleLogs" class="icon-btn" title="Hiện / Ẩn log biên dịch">
+            Logs <span id="issueCountBadge" class="issue-badge hidden">0</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="editor-stage">
+        <div id="aceEditorContainer" class="ace-container"></div>
+        <textarea id="fallbackEditor" class="fallback-editor hidden" spellcheck="false"></textarea>
+
+        <div id="imagePreviewPane" class="image-preview-pane hidden">
+          <div class="image-preview-card">
+            <img id="previewImg" alt="Preview" />
+            <div class="image-meta">
+              <div id="previewMetaText"></div>
+              <div class="snippet-box">
+                <code id="latexSnippetCode"></code>
+                <button id="btnCopySnippet" class="btn btn-compile btn-sm">Chèn vào LaTeX</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="logsDrawer" class="logs-drawer hidden">
+        <div class="logs-header">
+          <span id="logsSummary">Chưa biên dịch</span>
+          <button id="btnCloseLogs" class="icon-btn">Đóng</button>
+        </div>
+        <div id="issuesList" class="issues-list"></div>
+        <pre id="rawLogOutput" class="raw-log"></pre>
+      </div>
+    </section>
+
+    <div class="splitter" id="splitterRight" title="Kéo để thay đổi kích thước"></div>
+
+    <!-- Right Pane: PDF Viewer -->
+    <section class="pane pane-pdf" id="panePdf">
+      <div class="pane-header">
+        <span>Xem trước PDF</span>
+        <span id="compileTimeBadge" class="muted-text"></span>
+      </div>
+      <div class="pdf-stage">
+        <div id="pdfEmptyState" class="pdf-empty">
+          <p>Chưa có bản PDF nào cho dự án này.</p>
+          <button id="btnEmptyCompile" class="btn btn-compile">Biên dịch ngay (Recompile)</button>
+        </div>
+        <iframe id="pdfFrame" class="pdf-frame hidden" title="PDF Preview"></iframe>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal: New Project -->
+  <div id="modalNewProject" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <h3>Tạo dự án LaTeX mới</h3>
+      <form id="formNewProject">
+        <label>Tên dự án
+          <input type="text" id="newProjectName" required placeholder="VD: Luận văn tốt nghiệp" />
+        </label>
+        <label>Mô tả (tùy chọn)
+          <input type="text" id="newProjectDesc" placeholder="Ghi chú ngắn..." />
+        </label>
+        <label>Mẫu khởi tạo (Template)
+          <select id="newProjectTemplate">
+            <option value="article">Article (Có sẵn công thức &amp; ảnh mẫu)</option>
+            <option value="report">Report (Báo cáo nhiều chương)</option>
+            <option value="blank">Blank (Trống)</option>
+          </select>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="btnCancelNewProject" class="btn btn-ghost">Hủy</button>
+          <button type="submit" class="btn btn-compile">Tạo dự án</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: New File -->
+  <div id="modalNewFile" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <h3>Tạo file mới trong dự án</h3>
+      <form id="formNewFile">
+        <label>Đường dẫn file (VD: <code>sections/ketqua.tex</code> hoặc <code>refs.bib</code>)
+          <input type="text" id="newFilePath" required placeholder="sections/chapter1.tex" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="btnCancelNewFile" class="btn btn-ghost">Hủy</button>
+          <button type="submit" class="btn btn-compile">Tạo file</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Import ZIP -->
+  <div id="modalImportZip" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-card">
+      <h3>Import dự án LaTeX từ file .ZIP</h3>
+      <form id="formImportZip">
+        <label>Chọn file .zip (có thể chứa file .tex, .bib và thư mục ảnh)
+          <input type="file" id="importZipFile" accept=".zip,application/zip" required />
+        </label>
+        <label>Tên dự án (để trống sẽ lấy theo tên file .zip)
+          <input type="text" id="importZipName" placeholder="VD: Báo cáo đồ án" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="btnCancelImportZip" class="btn btn-ghost">Hủy</button>
+          <button type="submit" class="btn btn-compile">Import &amp; Mở dự án</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

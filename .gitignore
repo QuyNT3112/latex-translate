@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local data
+*.db
+*.db-journal
+build_cache/
+
+# Bundled LaTeX compiler binary (download via scripts/setup_tectonic.ps1)
+bin/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
