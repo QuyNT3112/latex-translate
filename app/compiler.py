@@ -41,6 +41,20 @@ class CompileResult:
     pdf_bytes: bytes | None = None
 
 
+def _windows_tex_bin_dirs() -> list[Path]:
+    """Return common MiKTeX / TeX Live bin directories on Windows."""
+    if os.name != "nt":
+        return []
+    candidates = [
+        Path(r"D:\latex\miktex\bin\x64"),
+        Path(r"C:\Program Files\MiKTeX\miktex\bin\x64"),
+        Path.home() / "AppData" / "Local" / "Programs" / "MiKTeX" / "miktex" / "bin" / "x64",
+        Path(r"C:\texlive\2025\bin\windows"),
+        Path(r"C:\texlive\2024\bin\windows"),
+    ]
+    return [p for p in candidates if p.is_dir()]
+
+
 def resolve_compiler_executable(compiler: str) -> str | None:
     """Find the executable path for a given compiler name."""
     if compiler not in SUPPORTED_COMPILERS:
@@ -53,7 +67,17 @@ def resolve_compiler_executable(compiler: str) -> str | None:
             if candidate.is_file():
                 return str(candidate)
 
-    return shutil.which(compiler)
+    found = shutil.which(compiler)
+    if found:
+        return found
+
+    for tex_dir in _windows_tex_bin_dirs():
+        for name in exe_names:
+            candidate = tex_dir / name
+            if candidate.is_file():
+                return str(candidate)
+
+    return None
 
 
 def get_available_compilers() -> list[dict]:
@@ -187,6 +211,9 @@ def clear_project_cache(project_id: int) -> None:
 
 
 def _run_subprocess(cmd: list[str], cwd: Path, timeout_seconds: int) -> tuple[int, str]:
+    kwargs: dict = {}
+    if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     proc = subprocess.run(
         cmd,
         cwd=str(cwd),
@@ -195,6 +222,7 @@ def _run_subprocess(cmd: list[str], cwd: Path, timeout_seconds: int) -> tuple[in
         encoding="utf-8",
         errors="replace",
         timeout=timeout_seconds,
+        **kwargs,
     )
     parts = [p for p in (proc.stdout, proc.stderr) if p]
     return proc.returncode, "\n".join(parts)
@@ -202,7 +230,7 @@ def _run_subprocess(cmd: list[str], cwd: Path, timeout_seconds: int) -> tuple[in
 
 def compile_project(
     project: Project,
-    timeout_seconds: int = 240,
+    timeout_seconds: int = 600,
     fast_mode: bool = True,
 ) -> CompileResult:
     """Incrementally sync project files and compile to PDF as fast as possible."""
@@ -266,12 +294,13 @@ def compile_project(
             returncode, out = _run_subprocess(cmd_cached, main_dir, timeout_seconds)
             logs.append(out)
 
-            # If a brand-new package or format isn't in the local cache yet, fall back to online fetch once
+            # If a brand-new package, .clo/.sty file, or format isn't in the local cache yet, fall back to online fetch once
+            out_lower = out.lower()
             if returncode != 0 and (
-                "not found in the cache" in out.lower()
-                or "only-cached" in out.lower()
-                or "could not open" in out.lower()
-                or "failed to open" in out.lower()
+                "not found" in out_lower
+                or "only-cached" in out_lower
+                or "could not open" in out_lower
+                or "failed to open" in out_lower
             ):
                 logs.append("\n[PyOverleaf] Gói mới chưa có trong cache, đang tải tự động...\n")
                 cmd_online = [exe, *base_flags, main_name]
