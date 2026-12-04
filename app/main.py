@@ -5,9 +5,11 @@ from __future__ import annotations
 import io
 import mimetypes
 import sys
+import unicodedata
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -693,6 +695,13 @@ def compile_project_endpoint(
     )
 
 
+def _ascii_safe_filename(name: str, fallback: str = "document") -> str:
+    """Normalize a project name to an ASCII-safe filename for HTTP headers."""
+    normalized = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
+    cleaned = "".join(c if (c.isascii() and (c.isalnum() or c in "-_ ")) else "_" for c in normalized).strip()
+    return cleaned or fallback
+
+
 @app.get("/api/projects/{project_id}/pdf")
 def get_project_pdf(project_id: int, download: bool = False, db: Session = Depends(get_db)):
     project = _get_project_or_404(db, project_id)
@@ -700,12 +709,13 @@ def get_project_pdf(project_id: int, download: bool = False, db: Session = Depen
         raise HTTPException(status_code=404, detail="No compiled PDF available yet")
 
     disposition = "attachment" if download else "inline"
-    safe_name = "".join(c if c.isalnum() or c in "-_ " else "_" for c in project.name).strip() or "document"
+    ascii_name = _ascii_safe_filename(project.name, "document")
+    utf8_name = quote(f"{project.name}.pdf")
     return Response(
         content=project.last_pdf,
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f'{disposition}; filename="{safe_name}.pdf"',
+            "Content-Disposition": f"{disposition}; filename=\"{ascii_name}.pdf\"; filename*=UTF-8''{utf8_name}",
             "Cache-Control": "no-store",
         },
     )
@@ -725,9 +735,10 @@ def export_project_zip(project_id: int, db: Session = Depends(get_db)):
             pdf_name = Path(project.main_file).with_suffix(".pdf").name
             zf.writestr(pdf_name, project.last_pdf)
     buf.seek(0)
-    safe_name = "".join(c if c.isalnum() or c in "-_ " else "_" for c in project.name).strip() or "project"
+    ascii_name = _ascii_safe_filename(project.name, "project")
+    utf8_name = quote(f"{project.name}.zip")
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{safe_name}.zip"'},
+        headers={"Content-Disposition": f"attachment; filename=\"{ascii_name}.zip\"; filename*=UTF-8''{utf8_name}"},
     )
