@@ -243,10 +243,33 @@ def clear_project_cache(project_id: int) -> None:
         shutil.rmtree(cache_dir, ignore_errors=True)
 
 
-def _run_subprocess(cmd: list[str], cwd: Path, timeout_seconds: int) -> tuple[int, str]:
+def _collect_search_dirs(work_dir: Path) -> list[Path]:
+    """Collect project root and subdirectories (e.g. images/) for asset/include lookup."""
+    dirs = [work_dir]
+    for p in sorted(work_dir.rglob("*")):
+        if p.is_dir() and not p.name.startswith("."):
+            dirs.append(p)
+            if len(dirs) >= 24:
+                break
+    return dirs
+
+
+def _run_subprocess(
+    cmd: list[str],
+    cwd: Path,
+    timeout_seconds: int,
+    extra_texinputs: list[Path] | None = None,
+) -> tuple[int, str]:
     kwargs: dict = {}
     if os.name == "nt" and hasattr(subprocess, "CREATE_NO_WINDOW"):
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    if extra_texinputs:
+        env = os.environ.copy()
+        sep = ";" if os.name == "nt" else ":"
+        joined = sep.join(str(d) for d in extra_texinputs)
+        existing = env.get("TEXINPUTS", "")
+        env["TEXINPUTS"] = f".{sep}{joined}{sep}{existing}"
+        kwargs["env"] = env
     proc = subprocess.run(
         cmd,
         cwd=str(cwd),
@@ -313,6 +336,7 @@ def compile_project(
     main_dir = main_path.parent
     main_name = main_path.name
     expected_pdf = main_path.with_suffix(".pdf")
+    search_dirs = _collect_search_dirs(work_dir)
 
     logs: list[str] = []
     returncode = 0
@@ -325,7 +349,11 @@ def compile_project(
             toc_before = toc_path.read_bytes() if toc_path.is_file() else b""
             needs_full_passes = (not fast_mode) or (not aux_path.is_file())
 
-            base_flags = ["--color", "never", "--keep-intermediates", "--keep-logs", "-p"]
+            search_flags: list[str] = []
+            for sdir in search_dirs:
+                search_flags.extend(["-Z", f"search-path={sdir}"])
+
+            base_flags = ["--color", "never", "--keep-intermediates", "--keep-logs", "-p", *search_flags]
             run_flags = [*base_flags] if needs_full_passes else ["-r", "0", *base_flags]
             used_continue_on_errors = False
 
@@ -368,7 +396,7 @@ def compile_project(
             cmd = [exe, "-interaction=nonstopmode", "-halt-on-error", "-file-line-error", main_name]
             runs = 1 if fast_mode else 2
             for _ in range(runs):
-                returncode, out = _run_subprocess(cmd, main_dir, timeout_seconds)
+                returncode, out = _run_subprocess(cmd, main_dir, timeout_seconds, extra_texinputs=search_dirs)
                 if out:
                     logs.append(out)
                 if returncode != 0:

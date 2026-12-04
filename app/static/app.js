@@ -173,7 +173,37 @@ function initEditor() {
       wrap: true,
       tabSize: 2,
       useSoftTabs: true,
+      enableBasicAutocompletion: true,
+      enableLiveAutocompletion: true,
     });
+    const langTools = window.ace.require("ace/ext/language_tools");
+    if (langTools) {
+      langTools.addCompleter({
+        identifierRegexps: [/[a-zA-Z_0-9.\-\/]/],
+        getCompletions(_editor, session, pos, _prefix, callback) {
+          const files = state.currentProject?.files || [];
+          const lineUpToCursor = session.getLine(pos.row).slice(0, pos.column);
+          const inIncludeGraphics = /\\includegraphics(?:\[[^\]]*\])?\{[^}]*$/.test(lineUpToCursor);
+          const suggestions = [];
+          const seen = new Set();
+
+          for (const f of files) {
+            if (!isImagePath(f.path)) continue;
+            const addSuggestion = (val, score, meta) => {
+              if (seen.has(val)) return;
+              seen.add(val);
+              suggestions.push({ caption: val, value: val, score, meta });
+            };
+            addSuggestion(f.path, inIncludeGraphics ? 1000 : 800, "Ảnh dự án");
+            const base = f.path.split("/").pop();
+            if (base && base !== f.path) {
+              addSuggestion(base, inIncludeGraphics ? 950 : 750, "Ảnh (tên ngắn)");
+            }
+          }
+          callback(null, suggestions);
+        },
+      });
+    }
     editor.on("change", () => {
       if (state.isSettingEditorValue) return;
       markDirty();
